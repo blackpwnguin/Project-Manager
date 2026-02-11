@@ -1,0 +1,80 @@
+
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VentureForge | AI Venture Architect</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['Inter', 'sans-serif'],
+              mono: ['JetBrains Mono', 'monospace'],
+            },
+            colors: {
+              app: {
+                900: '#0a0f1e', // Deeper Space
+                800: '#111827', // Gray 900
+                700: '#1f2937', // Gray 800
+                accent: '#10b981', // Emerald 500 (The Forge Glow)
+                ghost: '#8b5cf6', // Violet 500
+                success: '#10b981',
+                warning: '#f59e0b',
+                danger: '#ef4444',
+              }
+            }
+          }
+        }
+      }
+    </script>
+    <style>
+      ::-webkit-scrollbar { width: 6px; height: 6px; }
+      ::-webkit-scrollbar-track { background: #0a0f1e; }
+      ::-webkit-scrollbar-thumb { background: #1f2937; border-radius: 3px; }
+      ::-webkit-scrollbar-thumb:hover { background: #374151; }
+      
+      .mermaid { background: transparent !important; }
+      .mermaid svg { max-width: 100% !important; height: auto !important; }
+      
+      .forge-glow {
+        text-shadow: 0 0 20px rgba(16, 185, 129, 0.4);
+      }
+
+      .terminal-cursor {
+        display: inline-block;
+        width: 8px;
+        height: 18px;
+        background-color: currentColor;
+        animation: blink 1s step-end infinite;
+        vertical-align: middle;
+      }
+      @keyframes blink { 50% { opacity: 0; } }
+
+      .chart-glow {
+        filter: drop-shadow(0 0 8px rgba(16, 185, 129, 0.3));
+      }
+    </style>
+  <script type="importmap">
+{
+  "imports": {
+    "@google/genai": "https://esm.sh/@google/genai@^1.38.0",
+    "react/": "https://esm.sh/react@^19.2.4/",
+    "react": "https://esm.sh/react@^19.2.4",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.4/",
+    "recharts": "https://esm.sh/recharts@2.12.7",
+    "d3": "https://esm.sh/d3@7.9.0"
+  }
+}
+</script>
+<link rel="stylesheet" href="/index.css">
+</head>
+  <body class="bg-app-900 text-slate-200 antialiased overflow-hidden">
+    <div id="root"></div>
+    <script type="module" src="/index.tsx"></script>
+  </body>
+</html>

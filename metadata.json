@@ -1,0 +1,9 @@
+
+{
+  "name": "VentureForge",
+  "description": "A local-first Venture Building Platform with AI blueprints, Cloud Architecture, and Financial Modeling.",
+  "requestFramePermissions": [
+    "microphone",
+    "camera"
+  ]
+}
