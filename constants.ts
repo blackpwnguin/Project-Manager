@@ -14,7 +14,7 @@ export const INITIAL_PROJECTS: Project[] = [
       { id: 't-1', title: 'Design VNET Topology', status: TaskStatus.DONE, priority: 'High', tags: ['Networking', 'Azure'] },
       { id: 't-2', title: 'Implement Bicep Templates', status: TaskStatus.IN_PROGRESS, priority: 'High', tags: ['IaC'] },
     ],
-  } as any,
+  },
   {
     id: 'p-2',
     name: 'Penetration Testing Lab',
@@ -28,7 +28,7 @@ export const INITIAL_PROJECTS: Project[] = [
       { id: 't-3', title: 'Setup DVWA Container', status: TaskStatus.TODO, priority: 'Low', tags: ['Lab'] },
       { id: 't-4', title: 'Write Port Scanner Script', status: TaskStatus.REVIEW, priority: 'Medium', tags: ['Python'] },
     ],
-  } as any
+  }
 ];
 
 export const SYSTEM_INSTRUCTIONS = {

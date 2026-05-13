@@ -1,0 +1,549 @@
+import React, { useMemo, useState } from 'react';
+import {
+  addEdge,
+  applyEdgeChanges,
+  applyNodeChanges,
+  Background,
+  Connection,
+  Controls,
+  Edge,
+  MiniMap,
+  Node,
+  ReactFlow,
+  ReactFlowProvider,
+} from '@xyflow/react';
+import { Project } from '../types';
+
+import '@xyflow/react/dist/style.css';
+import './mapControls.css';
+
+interface MindMapProps {
+  projects: Project[];
+  onSelectProject: (id: string) => void;
+  snapshot?: { nodes: Node[]; edges: Edge[] };
+  onPersistSnapshot?: (snapshot: { nodes: Node[]; edges: Edge[]; updatedAt: number }) => void;
+}
+
+class MindMapErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; errorMessage: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
+
+  static getDerivedStateFromError(error: unknown) {
+    const message = error instanceof Error ? error.message : 'Unknown rendering error';
+    return { hasError: true, errorMessage: message };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex h-full w-full items-center justify-center bg-app-900 p-8 text-center">
+          <div className="max-w-lg rounded-xl border border-red-900/60 bg-app-800/80 p-6">
+            <h3 className="text-lg font-semibold text-red-300">Ecosystem map failed to render</h3>
+            <p className="mt-2 text-sm text-slate-300">Try resetting map cache. Your projects and tasks will stay intact.</p>
+            <p className="mt-2 text-xs text-slate-500">{this.state.errorMessage}</p>
+            <button
+              onClick={() => {
+                localStorage.removeItem('projectos_memory_v2');
+                window.location.reload();
+              }}
+              className="mt-4 rounded bg-red-900/40 px-3 py-2 text-xs text-red-100 hover:bg-red-800/60"
+            >
+              Reset Map Cache & Reload
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
+const applySnapshotLayout = (generatedNodes: Node[], savedNodes: Node[] | undefined): Node[] => {
+  if (!Array.isArray(savedNodes) || savedNodes.length === 0) {
+    return generatedNodes;
+  }
+
+  const safeSavedNodes = savedNodes.filter(
+    (node) => node && typeof node.id === 'string' && node.position && Number.isFinite(node.position.x) && Number.isFinite(node.position.y)
+  );
+
+  const savedById = new Map(safeSavedNodes.map((node) => [node.id, node]));
+
+  return generatedNodes.map((node) => {
+    const saved = savedById.get(node.id);
+    if (!saved) {
+      return node;
+    }
+    return {
+      ...node,
+      position: saved.position,
+    };
+  });
+};
+
+const mapProjectsToFlow = (projects: Project[]): { nodes: Node[]; edges: Edge[] } => {
+  const usedNodeIds = new Set<string>();
+  const usedEdgeIds = new Set<string>();
+
+  const makeNodeId = (base: string): string => {
+    const safeBase = base && base.trim() ? base.trim() : 'node';
+    let candidate = safeBase;
+    let counter = 1;
+    while (usedNodeIds.has(candidate)) {
+      candidate = `${safeBase}-${counter}`;
+      counter += 1;
+    }
+    usedNodeIds.add(candidate);
+    return candidate;
+  };
+
+  const makeEdgeId = (base: string): string => {
+    const safeBase = base && base.trim() ? base.trim() : 'edge';
+    let candidate = safeBase;
+    let counter = 1;
+    while (usedEdgeIds.has(candidate)) {
+      candidate = `${safeBase}-${counter}`;
+      counter += 1;
+    }
+    usedEdgeIds.add(candidate);
+    return candidate;
+  };
+
+  const categories = Array.from(new Set(projects.map((project) => project.category || 'Uncategorized')));
+  const nodes: Node[] = [];
+  const edges: Edge[] = [];
+
+  const rootId = makeNodeId('root');
+  nodes.push({
+    id: rootId,
+    position: { x: 0, y: 0 },
+    data: { label: 'ProjectOS' },
+    style: { background: '#1d4ed8', color: '#fff', border: '1px solid #3b82f6', borderRadius: 12 },
+  });
+
+  const categoryIdMap = new Map<string, string>();
+
+  categories.forEach((category, index) => {
+    const angle = (index / Math.max(categories.length, 1)) * 2 * Math.PI;
+    const position = {
+      x: Math.cos(angle) * 260,
+      y: Math.sin(angle) * 180,
+    };
+
+    const categoryNodeId = makeNodeId(`cat-${category}`);
+    categoryIdMap.set(category, categoryNodeId);
+
+    nodes.push({
+      id: categoryNodeId,
+      position,
+      data: { label: category },
+      style: { background: '#0f172a', color: '#cbd5e1', border: '1px solid #334155', borderRadius: 10 },
+    });
+
+    edges.push({
+      id: makeEdgeId(`edge-${rootId}-${categoryNodeId}`),
+      source: rootId,
+      target: categoryNodeId,
+      animated: true,
+      style: { stroke: '#3b82f6' },
+    });
+  });
+
+  projects.forEach((project, index) => {
+    const projectCategory = project.category || 'Uncategorized';
+    const projectRawId = typeof project.id === 'string' && project.id.trim() ? project.id : `project-${index}`;
+    const safeTasks = Array.isArray(project.tasks) ? project.tasks : [];
+    const safeTechStack = Array.isArray(project.techStack) ? project.techStack : [];
+
+    const categoryProjects = projects.filter((p) => (p.category || 'Uncategorized') === projectCategory);
+    const siblingIndex = categoryProjects.findIndex((p) => p.id === project.id);
+    const catIndex = categories.indexOf(projectCategory);
+    const baseAngle = (catIndex / Math.max(categories.length, 1)) * 2 * Math.PI;
+    const spread = 0.6;
+    const offset = categoryProjects.length > 1
+      ? -spread / 2 + (siblingIndex / (categoryProjects.length - 1)) * spread
+      : 0;
+
+    const projectNodeId = makeNodeId(projectRawId);
+    const categoryNodeId = categoryIdMap.get(projectCategory) || rootId;
+
+    nodes.push({
+      id: projectNodeId,
+      position: {
+        x: Math.cos(baseAngle + offset) * 470,
+        y: Math.sin(baseAngle + offset) * 320 + index * 2,
+      },
+      data: { label: project.name || 'Untitled', projectId: projectRawId },
+      style: { background: '#1e293b', color: '#e2e8f0', border: '1px solid #475569', borderRadius: 8 },
+    });
+
+    edges.push({
+      id: makeEdgeId(`edge-${categoryNodeId}-${projectNodeId}`),
+      source: categoryNodeId,
+      target: projectNodeId,
+      style: { stroke: '#64748b' },
+    });
+
+    const taskNodeId = makeNodeId(`meta-tasks-${projectRawId}`);
+    nodes.push({
+      id: taskNodeId,
+      position: {
+        x: Math.cos(baseAngle + offset) * 620,
+        y: Math.sin(baseAngle + offset) * 420 + index * 2,
+      },
+      data: { label: `Tasks: ${safeTasks.length}` },
+      style: { background: '#0f172a', color: '#cbd5e1', border: '1px solid #334155', borderRadius: 8 },
+    });
+    edges.push({
+      id: makeEdgeId(`edge-${projectNodeId}-${taskNodeId}`),
+      source: projectNodeId,
+      target: taskNodeId,
+      style: { stroke: '#475569' },
+    });
+
+    safeTechStack.slice(0, 3).forEach((tech, techIndex) => {
+      const techNodeId = makeNodeId(`meta-tech-${projectRawId}-${techIndex}-${tech}`);
+      nodes.push({
+        id: techNodeId,
+        position: {
+          x: Math.cos(baseAngle + offset + 0.22 + techIndex * 0.08) * 690,
+          y: Math.sin(baseAngle + offset + 0.22 + techIndex * 0.08) * 480 + index * 2,
+        },
+        data: { label: tech },
+        style: { background: '#111827', color: '#d1d5db', border: '1px solid #4b5563', borderRadius: 8 },
+      });
+      edges.push({
+        id: makeEdgeId(`edge-${projectNodeId}-${techNodeId}`),
+        source: projectNodeId,
+        target: techNodeId,
+        style: { stroke: '#6b7280' },
+      });
+    });
+  });
+
+  return { nodes, edges };
+};
+
+const nodeSignature = (nodes: Node[]): string =>
+  nodes
+    .map((node) => {
+      const label = typeof node.data === 'object' && node.data && 'label' in node.data
+        ? String((node.data as { label?: unknown }).label ?? '')
+        : '';
+      return `${node.id}|${node.position.x}|${node.position.y}|${label}|${node.selected ? '1' : '0'}`;
+    })
+    .sort()
+    .join('||');
+
+const edgeSignature = (edges: Edge[]): string =>
+  edges
+    .map((edge) => `${edge.id}|${edge.source}|${edge.target}|${edge.selected ? '1' : '0'}`)
+    .sort()
+    .join('||');
+
+const graphSignature = (nodes: Node[], edges: Edge[]): string => `${nodeSignature(nodes)}__${edgeSignature(edges)}`;
+
+const FlowCanvas: React.FC<MindMapProps> = ({ projects, onSelectProject, onPersistSnapshot }) => {
+  const initial = useMemo(() => mapProjectsToFlow(projects), [projects]);
+
+  const [nodes, setNodes] = useState<Node[]>(initial.nodes);
+  const [edges, setEdges] = useState<Edge[]>(initial.edges);
+  const selectedNodeId = useMemo(() => nodes.find((node) => node.selected)?.id, [nodes]);
+
+  const historyRef = React.useRef<Array<{ nodes: Node[]; edges: Edge[] }>>([]);
+  const historyIndexRef = React.useRef(-1);
+  const [historyTick, setHistoryTick] = React.useState(0);
+  const persistSnapshotRef = React.useRef(onPersistSnapshot);
+  const lastPersistedSignatureRef = React.useRef('');
+
+  React.useEffect(() => {
+    persistSnapshotRef.current = onPersistSnapshot;
+  }, [onPersistSnapshot]);
+
+  const cloneGraph = React.useCallback((sourceNodes: Node[], sourceEdges: Edge[]) => {
+    const clonedNodes = sourceNodes.map((node) => ({
+      ...node,
+      position: { ...node.position },
+      data: typeof node.data === 'object' && node.data !== null ? { ...(node.data as Record<string, unknown>) } : node.data,
+      style: typeof node.style === 'object' && node.style !== null ? { ...(node.style as Record<string, unknown>) } : node.style,
+    }));
+    const clonedEdges = sourceEdges.map((edge) => ({
+      ...edge,
+      data: typeof edge.data === 'object' && edge.data !== null ? { ...(edge.data as Record<string, unknown>) } : edge.data,
+      style: typeof edge.style === 'object' && edge.style !== null ? { ...(edge.style as Record<string, unknown>) } : edge.style,
+    }));
+    return { nodes: clonedNodes, edges: clonedEdges };
+  }, []);
+
+  const seedHistory = React.useCallback((seedNodes: Node[], seedEdges: Edge[]) => {
+    historyRef.current = [cloneGraph(seedNodes, seedEdges)];
+    historyIndexRef.current = 0;
+    setHistoryTick((value) => value + 1);
+  }, [cloneGraph]);
+
+  const pushHistory = React.useCallback((nextNodes: Node[], nextEdges: Edge[]) => {
+    const snapshotState = cloneGraph(nextNodes, nextEdges);
+    const nextStack = historyRef.current.slice(0, historyIndexRef.current + 1);
+    nextStack.push(snapshotState);
+    historyRef.current = nextStack.slice(-100);
+    historyIndexRef.current = historyRef.current.length - 1;
+    setHistoryTick((value) => value + 1);
+  }, [cloneGraph]);
+
+  React.useEffect(() => {
+    const regenerated = mapProjectsToFlow(projects);
+    setNodes(regenerated.nodes);
+    setEdges(regenerated.edges);
+    lastPersistedSignatureRef.current = graphSignature(regenerated.nodes, regenerated.edges);
+    seedHistory(regenerated.nodes, regenerated.edges);
+  }, [projects]); // remove seedHistory from dep array, it is a callback not fundamentally changing
+
+  const commitGraph = React.useCallback(
+    (
+      nodeUpdater: (currentNodes: Node[]) => Node[],
+      edgeUpdater: (currentEdges: Edge[], nextNodes: Node[]) => Edge[] = (currentEdges) => currentEdges
+    ) => {
+      setNodes((currentNodes) => {
+        const nextNodes = nodeUpdater(currentNodes);
+        setEdges((currentEdges) => {
+          const nextEdges = edgeUpdater(currentEdges, nextNodes);
+          pushHistory(nextNodes, nextEdges);
+          return nextEdges;
+        });
+        return nextNodes;
+      });
+    },
+    [pushHistory]
+  );
+
+  const canUndo = historyIndexRef.current > 0;
+  const canRedo = historyIndexRef.current < historyRef.current.length - 1;
+
+  const undo = React.useCallback(() => {
+    if (historyIndexRef.current <= 0) return;
+    const nextIndex = historyIndexRef.current - 1;
+    const snapshotState = historyRef.current[nextIndex];
+    historyIndexRef.current = nextIndex;
+    const nextGraph = cloneGraph(snapshotState.nodes, snapshotState.edges);
+    setNodes(nextGraph.nodes);
+    setEdges(nextGraph.edges);
+    setHistoryTick((value) => value + 1);
+  }, [cloneGraph]);
+
+  const redo = React.useCallback(() => {
+    if (historyIndexRef.current >= historyRef.current.length - 1) return;
+    const nextIndex = historyIndexRef.current + 1;
+    const snapshotState = historyRef.current[nextIndex];
+    historyIndexRef.current = nextIndex;
+    const nextGraph = cloneGraph(snapshotState.nodes, snapshotState.edges);
+    setNodes(nextGraph.nodes);
+    setEdges(nextGraph.edges);
+    setHistoryTick((value) => value + 1);
+  }, [cloneGraph]);
+
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      const isModifier = event.metaKey || event.ctrlKey;
+      if (!isModifier || key !== 'z') return;
+
+      event.preventDefault();
+      if (event.shiftKey) {
+        redo();
+      } else {
+        undo();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [redo, undo]);
+
+  const addNode = () => {
+    const id = `custom-${Date.now()}`;
+    commitGraph((current) => [
+      ...current,
+      {
+        id,
+        position: { x: Math.round(Math.random() * 400) - 200, y: Math.round(Math.random() * 300) - 150 },
+        data: { label: 'New Entity' },
+        style: { background: '#1e293b', color: '#e2e8f0', border: '1px solid #64748b', borderRadius: 8, padding: 8 },
+      },
+    ]);
+  };
+
+  const renameSelected = () => {
+    if (!selectedNodeId) {
+      return;
+    }
+
+    const current = nodes.find((node) => node.id === selectedNodeId);
+    const existingLabel = String(current?.data?.label || 'Node');
+    const nextLabel = window.prompt('Rename selected node:', existingLabel);
+    if (!nextLabel || !nextLabel.trim()) {
+      return;
+    }
+
+    commitGraph((currentNodes) =>
+      currentNodes.map((node) =>
+        node.id === selectedNodeId ? { ...node, data: { ...node.data, label: nextLabel.trim() } } : node
+      )
+    );
+  };
+
+  const deleteSelected = () => {
+    if (!selectedNodeId || selectedNodeId === 'root') {
+      return;
+    }
+
+    commitGraph((currentNodes) => currentNodes.filter((node) => node.id !== selectedNodeId), (currentEdges) =>
+      currentEdges.filter((edge) => edge.source !== selectedNodeId && edge.target !== selectedNodeId)
+    );
+  };
+
+  const onPaneDoubleClick = (_: React.MouseEvent, position: { x: number; y: number }) => {
+    const id = `custom-${Date.now()}`;
+    commitGraph((current) => [
+      ...current,
+      {
+        id,
+        position,
+        data: { label: 'New Node' },
+        style: { background: '#1e293b', color: '#e2e8f0', border: '1px solid #64748b', borderRadius: 8, padding: 8 },
+      },
+    ]);
+  };
+
+  const resetMap = () => {
+    const generated = mapProjectsToFlow(projects);
+    setNodes(generated.nodes);
+    setEdges(generated.edges);
+    seedHistory(generated.nodes, generated.edges);
+    onPersistSnapshot?.({
+      nodes: generated.nodes,
+      edges: generated.edges,
+      updatedAt: Date.now(),
+    });
+  };
+
+  const handleConnect = (connection: Connection) => {
+    commitGraph(
+      (currentNodes) => currentNodes,
+      (currentEdges) =>
+        addEdge(
+          {
+            ...connection,
+            id: `edge-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            animated: true,
+            style: { stroke: '#94a3b8' },
+          },
+          currentEdges
+        )
+    );
+  };
+
+  React.useEffect(() => {
+    if (!persistSnapshotRef.current) {
+      return;
+    }
+
+    const nextSignature = graphSignature(nodes, edges);
+    if (nextSignature === lastPersistedSignatureRef.current) {
+      return;
+    }
+
+    const timeout = window.setTimeout(() => {
+      persistSnapshotRef.current?.({
+        nodes,
+        edges,
+        updatedAt: Date.now(),
+      });
+      lastPersistedSignatureRef.current = nextSignature;
+    }, 250);
+
+    return () => window.clearTimeout(timeout);
+  }, [nodes, edges]);
+
+  return (
+    <div className="map-editor flex-1 h-full w-full bg-app-900 overflow-hidden relative">
+      <div className="absolute top-6 left-6 z-10">
+        <h2 className="text-2xl font-mono font-bold text-white mb-1">Ecosystem Map</h2>
+        <p className="text-sm text-slate-500">Local mode • graph editor ready</p>
+      </div>
+      <div className="absolute top-6 right-6 z-10 flex gap-2 rounded-lg border border-app-700 bg-app-900/85 px-2 py-2">
+        <button onClick={resetMap} className="rounded bg-app-800 px-2 py-1 text-xs text-slate-200 hover:bg-app-700">Reset</button>
+        <button onClick={undo} disabled={!canUndo} className="rounded bg-app-800 px-2 py-1 text-xs text-slate-200 hover:bg-app-700 disabled:opacity-40">Undo</button>
+        <button onClick={redo} disabled={!canRedo} className="rounded bg-app-800 px-2 py-1 text-xs text-slate-200 hover:bg-app-700 disabled:opacity-40">Redo</button>
+        <button onClick={addNode} className="rounded bg-app-700 px-2 py-1 text-xs text-white hover:bg-app-600">Add Node</button>
+        <button onClick={renameSelected} disabled={!selectedNodeId} className="rounded bg-app-800 px-2 py-1 text-xs text-slate-200 hover:bg-app-700 disabled:opacity-40">Rename</button>
+        <button onClick={deleteSelected} disabled={!selectedNodeId || selectedNodeId === 'root'} className="rounded bg-red-900/40 px-2 py-1 text-xs text-red-200 hover:bg-red-800/60 disabled:opacity-40">Delete</button>
+      </div>
+      <ReactFlow
+        nodes={nodes}
+        edges={edges}
+        onNodesChange={(changes) => {
+          if (changes.length === 0) {
+            return;
+          }
+
+          setNodes((currentNodes) => {
+            const nextNodes = applyNodeChanges(changes, currentNodes);
+            return nextNodes;
+          });
+        }}
+        onEdgesChange={(changes) => {
+          if (changes.length === 0) {
+            return;
+          }
+
+          setEdges((currentEdges) => {
+            const nextEdges = applyEdgeChanges(changes, currentEdges);
+            return nextEdges;
+          });
+        }}
+        onConnect={handleConnect}
+        onPaneDoubleClick={onPaneDoubleClick}
+        fitView
+        nodesDraggable
+        nodesConnectable
+        elementsSelectable
+        panOnDrag
+        zoomOnScroll
+        zoomOnPinch
+        zoomOnDoubleClick
+        onNodeClick={(_, node) => {
+          const projectId = (node.data as { projectId?: string } | undefined)?.projectId;
+          if (projectId) {
+            onSelectProject(projectId);
+          }
+        }}
+      >
+        <Background color="#1e293b" gap={20} />
+        <MiniMap pannable zoomable />
+        <Controls />
+      </ReactFlow>
+      <span className="hidden">{historyTick}</span>
+    </div>
+  );
+};
+
+export const MindMap: React.FC<MindMapProps> = ({ projects, onSelectProject, snapshot, onPersistSnapshot }) => {
+  return (
+    <MindMapErrorBoundary>
+      <ReactFlowProvider>
+        <FlowCanvas
+          projects={projects}
+          onSelectProject={onSelectProject}
+          snapshot={snapshot}
+          onPersistSnapshot={onPersistSnapshot}
+        />
+      </ReactFlowProvider>
+    </MindMapErrorBoundary>
+  );
+};
